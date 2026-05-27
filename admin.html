@@ -5,14 +5,11 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Admin Panel - ID Cards Generator</title>
 
-  <!-- XLSX & JSZip -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
-  <!-- jsPDF UMD -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
-  <!-- Firebase (Firestore compat) -->
   <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-firestore-compat.js"></script>
 
@@ -78,7 +75,6 @@
       <button id="deleteAllBtn" style="background:#dc3545;color:#fff">Delete Database</button>
     </div>
 
-    <!-- School Tiles will be injected here -->
     <div id="schoolsContainer">
       <div style="text-align: center; padding: 40px; background: #fff; border-radius: 8px; color: #666;">Loading student data...</div>
     </div>
@@ -86,7 +82,6 @@
 
   <canvas id="cardCanvas" style="display:none;"></canvas>
 
-  <!-- Confirm modals -->
   <div id="confirmModal" class="modal"><div class="modal-content">
     <p id="confirmText">Are you sure?</p>
     <div class="modal-buttons"><button id="confirmYesBtn" style="background:#dc3545;color:#fff">Yes, proceed</button><button id="confirmNoBtn">Cancel</button></div>
@@ -144,20 +139,20 @@ const GRID_COLS = 5, GRID_ROWS = 2;
 // =========================================================
 const C = {
     // 1. PHOTO BOX (Center Area)
-    photoX: 208,    // Starting X (Left edge of photo box)
-    photoY: 347,    // Starting Y (Top edge of photo box)
-    photoW: 218,    // Width of photo box (426 - 208)
-    photoH: 195,    // Height of photo box (542 - 347)
+    photoX: 208,    
+    photoY: 347,    
+    photoW: 218,    
+    photoH: 195,    
 
     // 2. NAME TEXT
-    nameX: 317,           // Set to 317 (The exact center point of the photo box)
-    nameY: 609,           // The Y height to print the Name
-    nameAlign: 'center',  // Centered alignment
-    nameColor: '#cc0000', // Hex color (e.g. #cc0000 = Dark Red)
-    nameFont: 35,         // Font size in pixels
+    nameX: 317,           
+    nameY: 609,           
+    nameAlign: 'center',  
+    nameColor: '#cc0000', 
+    nameFont: 35,         
 
-    // 3. DETAILS LIST (Class, Father, Mother, Phone, DOB, Address)
-    detailX: 321,         // Universal X coordinate for the details text
+    // 3. DETAILS LIST
+    detailX: 321,         
     classY: 680,          
     fatherY: 720,         
     motherY: 764,         
@@ -170,7 +165,7 @@ const C = {
     // 4. BLOOD GROUP
     bloodX: 474,
     bloodY: 474,
-    bloodColor: '#ffffff', // White for blood group
+    bloodColor: '#ffffff', 
     bloodFont: 18,
 
     showExtra: false,
@@ -542,36 +537,20 @@ async function generateCardImage(student){
       try {
         const det = faceDetector.detect(photo);
         if (det && det.detections && det.detections.length > 0) {
-          const bbox = det.detections[0].boundingBox;
-          let faceW = bbox.width;
-          let faceH = bbox.height;
-          let cx = bbox.originX + faceW / 2;
-          let cy = bbox.originY + faceH / 2;
-
-          let desiredCropH = faceH * 2.2; 
-          let desiredCropW = desiredCropH * targetRatio;
-
-          if (desiredCropW > srcW || desiredCropH > srcH) {
-              if (srcRatio > targetRatio) {
-                  desiredCropH = srcH;
-                  desiredCropW = desiredCropH * targetRatio;
-              } else {
-                  desiredCropW = srcW;
-                  desiredCropH = desiredCropW / targetRatio;
-              }
-          }
-
-          sW = desiredCropW;
-          sH = desiredCropH;
-          sx = cx - sW / 2;
-          sy = cy - sH * 0.45; // slight shift up for shoulders
-
-          if (sx < 0) sx = 0;
-          if (sy < 0) sy = 0;
-          if (sx + sW > srcW) sx = srcW - sW;
-          if (sy + sH > srcH) sy = srcH - sH;
-
+          
+          // --- PORTED FACE CROP TECH FROM PASTED CODE ---
+          const b = det.detections[0].boundingBox;
+          const ax = b.width * 0.6;
+          const ay = b.height * 1.4;
+          
+          sx = Math.max(0, b.originX - ax / 2);
+          sy = Math.max(0, b.originY - ay / 2);
+          sW = Math.min(srcW - sx, b.width + ax);
+          sH = Math.min(srcH - sy, b.height + ay);
+          
           useFallbackCrop = false;
+          // ----------------------------------------------
+          
         }
       } catch (e) { console.warn('Face detection error:', e); }
     }
