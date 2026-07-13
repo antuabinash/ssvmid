@@ -71,6 +71,7 @@
   <div class="card" style="background: transparent; box-shadow: none; padding: 0;">
     <div class="controls" style="background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.03);">
       <h2 style="margin:0; flex-grow: 1;">2. School Data Tiles</h2>
+      <button id="masterGenerateBtn" style="background:#10b981; font-weight: bold; font-size: 15px; padding: 10px 18px; box-shadow: 0 4px 6px rgba(16,185,129,0.3);" title="Generates one ZIP containing all selected students across all schools">🌟 Master Generate Selected</button>
       <button id="refreshBtn" style="background:#17a2b8">Refresh All Data</button>
       <button id="deleteAllBtn" style="background:#dc3545;color:#fff">Delete Database</button>
     </div>
@@ -183,6 +184,7 @@ function escapeHtml(s){ return (s+'').replace(/[&<>"'`]/g,c=>({'&':'&amp;','<':'
 
 /* ---------- DOM ---------- */
 const schoolsContainer = document.getElementById('schoolsContainer');
+const masterGenerateBtn = document.getElementById('masterGenerateBtn');
 const refreshBtn = document.getElementById('refreshBtn');
 const deleteAllBtn = document.getElementById('deleteAllBtn');
 const templateInput = document.getElementById('templateInput');
@@ -538,7 +540,6 @@ async function generateCardImage(student){
         const det = faceDetector.detect(photo);
         if (det && det.detections && det.detections.length > 0) {
           
-          // --- PORTED FACE CROP TECH FROM PASTED CODE ---
           const b = det.detections[0].boundingBox;
           const ax = b.width * 0.6;
           const ay = b.height * 1.4;
@@ -549,13 +550,10 @@ async function generateCardImage(student){
           sH = Math.min(srcH - sy, b.height + ay);
           
           useFallbackCrop = false;
-          // ----------------------------------------------
-          
         }
       } catch (e) { console.warn('Face detection error:', e); }
     }
 
-    // Strict proportional fallback (object-fit: cover equivalent) ensures no stretching
     if (useFallbackCrop) {
         if (srcRatio > targetRatio) {
             sH = srcH;
@@ -614,6 +612,30 @@ async function generateCardImage(student){
 
 /* ---------- ID Generation Button Handlers ---------- */
 
+// Master Generation Button
+masterGenerateBtn.addEventListener('click', async () => {
+    if(!window.assets.isReady) return alert('Please upload Template and Odia Font at the top of the page first.');
+    
+    const checkboxes = document.querySelectorAll('.student-cb:checked');
+    if(checkboxes.length === 0) return alert('Please select at least one student across any of the schools to generate.');
+
+    const selectedIds = Array.from(checkboxes).map(cb => cb.value);
+    const dataToGen = allStudents.filter(s => selectedIds.includes(s.id.toString()));
+
+    const origText = masterGenerateBtn.textContent;
+    masterGenerateBtn.textContent = `⏳ Gen ${dataToGen.length} Cards...`; 
+    masterGenerateBtn.disabled = true;
+
+    try {
+        await processAndDownloadZip(dataToGen, "Master_Batch");
+    } catch(err) {
+        console.error('Master Generation failed', err); alert('Generation failed: ' + (err.message || err));
+    } finally {
+        masterGenerateBtn.textContent = origText; 
+        masterGenerateBtn.disabled = false;
+    }
+});
+
 async function generateSingleCard(btn) {
   if(!window.assets.isReady) return alert('Please upload Template and Odia Font at the top of the page first.');
   const id = btn.dataset.id;
@@ -636,7 +658,6 @@ async function generateSingleCard(btn) {
 async function generateBatchForSchool(schoolName, btn) {
     if(!window.assets.isReady) return alert('Please upload Template and Odia Font at the top of the page first.');
     
-    // Find selected checkboxes for this school
     const checkboxes = document.querySelectorAll(`.student-cb[data-school="${schoolName}"]:checked`);
     if(checkboxes.length === 0) return alert('Please check at least one student to generate cards.');
 
@@ -655,7 +676,7 @@ async function generateBatchForSchool(schoolName, btn) {
     }
 }
 
-async function processAndDownloadZip(dataToGen, schoolName) {
+async function processAndDownloadZip(dataToGen, sheetName) {
     const zip = new JSZip();
     const rawFolder = zip.folder('raw_data');
     const singlesFolder = zip.folder('single_cards');
@@ -665,10 +686,20 @@ async function processAndDownloadZip(dataToGen, schoolName) {
     
     // Generate Cards
     for(const st of dataToGen){
-      if(st.photoBase64){ const fname = (st.newPhotoName || `${(st.name||'photo').replace(/\s+/g,'_')}.jpg`).replace(/[\\\/:\*\?"<>\|]/g,'_'); rawFolder.file(fname, st.photoBase64.split(',')[1], { base64:true }); }
+      const safeSchool = (st.schoolName || 'School').replace(/[^a-zA-Z0-9]/g, '_');
+      const safeName = (st.name || 'student').replace(/[^a-zA-Z0-9]/g, '_');
+      
+      // Save original photo (Collision proof)
+      if(st.photoBase64){ 
+          const rawFilename = (st.newPhotoName || `${safeSchool}_${safeName}_${st.id}.jpg`); 
+          rawFolder.file(rawFilename, st.photoBase64.split(',')[1], { base64:true }); 
+      }
+      
+      // Save ID Card PNG (Collision proof)
       const blob = await generateCardImage(st);
-      const filename = `${(st.name||'student').replace(/\s+/g,'_')}.png`.replace(/[\\\/:\*\?"<>\|]/g,'_');
+      const filename = `${safeSchool}_${safeName}_${st.id}.png`;
       singlesFolder.file(filename, await blobToArrayBuffer(blob));
+      
       const img = new Image(); img.src = URL.createObjectURL(blob); await new Promise((r,rej)=>{ img.onload=r; img.onerror=rej; });
       singleImages.push({ id: st.id, name: filename, blob, img, student: st });
     }
@@ -682,22 +713,33 @@ async function processAndDownloadZip(dataToGen, schoolName) {
     const pdfBlob = combinedPdf.output('blob');
     zip.file('combined.pdf', await blobToArrayBuffer(pdfBlob));
 
-    // Excel
+    // Excel - Added 'School Name' field to prevent mixups in the Master Batch
     const excelData = dataToGen.map(s => {
       let dobFormatted = s.dob || '';
       try{ const [y,m,d] = (s.dob||'').split('-'); if(y&&m&&d) dobFormatted = `${d}/${m}/${y}`; } catch(e){}
-      return { name: s.name||'', fatherName: s.fatherName||'', motherName: s.motherName||'', address: s.address||'', class: s.class||'', dob: toOdiaDigits(dobFormatted), bloodGroup: s.bloodGroup||'', phone: toOdiaDigits(s.phone||''), photo: (s.newPhotoName||'') };
+      return { 
+          schoolName: s.schoolName||'', 
+          name: s.name||'', 
+          fatherName: s.fatherName||'', 
+          motherName: s.motherName||'', 
+          address: s.address||'', 
+          class: s.class||'', 
+          dob: toOdiaDigits(dobFormatted), 
+          bloodGroup: s.bloodGroup||'', 
+          phone: toOdiaDigits(s.phone||''), 
+          photo: (s.newPhotoName||'') 
+      };
     });
-    const ws = XLSX.utils.json_to_sheet(excelData, { header:['name','fatherName','motherName','address','class','dob','bloodGroup','phone','photo'] });
+    const ws = XLSX.utils.json_to_sheet(excelData, { header:['schoolName','name','fatherName','motherName','address','class','dob','bloodGroup','phone','photo'] });
     const wb = XLSX.utils.book_new();
-    const sheetName = schoolName.replace(/[\\\/\?\*\[\]:]/g,'').substring(0,31) || 'Sheet1';
-    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    const cleanSheetName = sheetName.replace(/[\\\/\?\*\[\]:]/g,'').substring(0,31) || 'Sheet1';
+    XLSX.utils.book_append_sheet(wb, ws, cleanSheetName);
     const excelArray = XLSX.write(wb, { bookType:'xlsx', type:'array' });
     zip.file('student_data.xlsx', excelArray);
 
     // Zip and Download
     const zipBlob = await zip.generateAsync({ type:'blob' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(zipBlob); a.download = `${sheetName}_IDs.zip`; a.click();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(zipBlob); a.download = `${cleanSheetName}_IDs.zip`; a.click();
 }
 
 
@@ -735,46 +777,40 @@ async function exportRawSchoolData(schoolName, btn) {
 
 /* ---------- PDF & A4 Helpers ---------- */
 async function createA4Pages(singleImages){
-  const pages = [];
-  const pageCanvas = document.createElement('canvas'); pageCanvas.width=A4_W; pageCanvas.height=A4_H;
-  const pctx = pageCanvas.getContext('2d');
+    const pages = [];
+    const pageCanvas = document.createElement('canvas'); 
+    pageCanvas.width = A4_W; 
+    pageCanvas.height = A4_H;
+    const pctx = pageCanvas.getContext('2d');
 
-  const pagePadding = Math.round(A4_W * 0.02);
-  const gutterX = Math.round(A4_W * 0.02);
-  const gutterY = Math.round(A4_H * 0.03);
+    const GAP_X = 40, GAP_Y = 150;
+    const startX = (A4_W - ((5 * CARD_W) + (4 * GAP_X))) / 2;
+    const startY = (A4_H - ((2 * CARD_H) + (1 * GAP_Y))) / 2;
 
-  const availableW = A4_W - pagePadding*2 - (GRID_COLS-1)*gutterX;
-  const availableH = A4_H - pagePadding*2 - (GRID_ROWS-1)*gutterY;
-  const cellW = Math.floor(availableW / GRID_COLS);
-  const cellH = Math.floor(availableH / GRID_ROWS);
+    for (let i = 0; i < singleImages.length; i += 10) {
+        pctx.fillStyle = '#fff'; 
+        pctx.fillRect(0, 0, A4_W, A4_H);
+        
+        const chunk = singleImages.slice(i, i + 10);
+        
+        chunk.forEach((item, idx) => {
+            const img = item.img;
+            const c = idx % 5; 
+            const r = Math.floor(idx / 5);
+            const x = startX + c * (CARD_W + GAP_X);
+            const y = startY + r * (CARD_H + GAP_Y);
 
-  for(let i=0;i<singleImages.length;i+=GRID_COLS*GRID_ROWS){
-    const chunk = singleImages.slice(i, i + GRID_COLS*GRID_ROWS);
-    pctx.fillStyle = '#fff'; pctx.fillRect(0,0,A4_W,A4_H);
+            pctx.drawImage(img, x, y, CARD_W, CARD_H);
+            
+            pctx.strokeStyle = '#ccc'; 
+            pctx.lineWidth = 2; 
+            pctx.strokeRect(x, y, CARD_W, CARD_H);
+        });
 
-    for(let j=0;j<chunk.length;j++){
-      const img = chunk[j].img;
-      const col = j % GRID_COLS;
-      const row = Math.floor(j / GRID_COLS);
-      const cellX = pagePadding + col*(cellW + gutterX);
-      const cellY = pagePadding + row*(cellH + gutterY);
-
-      const cellInnerPad = Math.round(Math.min(cellW, cellH) * 0.06);
-      const maxW = cellW - cellInnerPad*2;
-      const maxH = cellH - cellInnerPad*2;
-      const ratio = Math.min(maxW / img.width, maxH / img.height);
-      const dw = Math.round(img.width * ratio);
-      const dh = Math.round(img.height * ratio);
-      const dx = cellX + Math.round((cellW - dw)/2);
-      const dy = cellY + Math.round((cellH - dh)/2);
-
-      pctx.drawImage(img, dx, dy, dw, dh);
+        pages.push(await new Promise(res => pageCanvas.toBlob(res, 'image/png')));
+        pctx.clearRect(0, 0, A4_W, A4_H);
     }
-
-    pages.push(await new Promise(res=> pageCanvas.toBlob(res,'image/png')));
-    pctx.clearRect(0,0,A4_W,A4_H);
-  }
-  return pages;
+    return pages;
 }
 
 async function createCombinedPdf(singleImages){
